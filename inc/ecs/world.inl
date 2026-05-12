@@ -223,21 +223,140 @@ namespace ecs
 		return false;
 	}
 		
-	template<typename _T>
-	inline _T* world::get_entity_component(entity entity)
+	template<typename _Component, typename>
+	inline bool world::remove_entity_component(entity entity)
 	{
 		details::entity_target entity_reference;
-		return get_entity(entity, entity_reference)
-			? entity_reference._archetype->get_component<_T>(entity_reference)
-			: nullptr;
+		if (get_entity(entity, entity_reference))
+		{
+			auto mask = entity_reference._archetype->component_mask();
+			auto new_mask = mask & ~ecs::config::registry::template bit_mask_of<_Component>;
+
+			if (new_mask != mask)
+			{
+				auto& archetype = runtime_emplace_archetype(new_mask);
+				auto [newIndex, bucket, replaced] = entity_reference._archetype->runtime_move(entity_reference._index, archetype, config::registry::components());
+
+				_entity_mapping[entity.get_id()].move(newIndex, archetype);
+
+				if (replaced != entity::npos)
+					_entity_mapping[replaced].move(entity_reference._index);
+
+				return true;
+			}
+		}
+
+		return false;
 	}
-		
+
 	template<typename _T>
-	inline _T* world::get_entity_component_any_world(entity entity)
+	inline decay_wrapper_t<_T>* world::get_entity_component(entity entity)
+	{
+		details::entity_target entity_reference;
+		if constexpr (is_enabled_v<_T>)
+		{
+			using Component = decay_enabled_t<_T>;
+			if (get_entity(entity, entity_reference))
+			{
+				constexpr size_t bit = config::registry::template bit_mask_of<Component>;
+				size_t index = entity_reference._index % config::bucket_size;
+				size_t bucketIndex = entity_reference._index / config::bucket_size;
+				auto& bucket = entity_reference._archetype->get_buckets()[bucketIndex];
+
+				if (bucket->get_disabled(index) & bit)
+					return nullptr;
+
+				return entity_reference._archetype->get_component<Component>(entity_reference);
+			}
+			return nullptr;
+		}
+		else if constexpr (is_disabled_v<_T>)
+		{
+			using Component = decay_disabled_t<_T>;
+			if (get_entity(entity, entity_reference))
+			{
+				constexpr size_t bit = config::registry::template bit_mask_of<Component>;
+				size_t index = entity_reference._index % config::bucket_size;
+				size_t bucketIndex = entity_reference._index / config::bucket_size;
+				auto& bucket = entity_reference._archetype->get_buckets()[bucketIndex];
+
+				if (!(bucket->get_disabled(index) & bit))
+					return nullptr;
+
+				return entity_reference._archetype->get_component<Component>(entity_reference);
+			}
+			return nullptr;
+		}
+		else
+		{
+			return get_entity(entity, entity_reference)
+				? entity_reference._archetype->get_component<_T>(entity_reference)
+				: nullptr;
+		}
+	}
+
+	template<typename _T>
+	inline decay_wrapper_t<_T>* world::get_entity_component_any_world(entity entity)
 	{
 		return entity.get_world() < _worlds.size()
 			? _worlds[entity.get_world()]->get_entity_component<_T>(entity)
 			: nullptr;
+	}
+
+	template<typename _Component, typename>
+	inline bool world::disable_component(entity entity)
+	{
+		details::entity_target entity_reference;
+		if (get_entity(entity, entity_reference))
+		{
+			constexpr size_t bit = config::registry::template bit_mask_of<_Component>;
+			if (!(entity_reference._archetype->component_mask() & bit))
+				return false;
+
+			size_t index = entity_reference._index % config::bucket_size;
+			size_t bucketIndex = entity_reference._index / config::bucket_size;
+			auto& bucket = entity_reference._archetype->get_buckets()[bucketIndex];
+			bucket->set_disabled(index, bucket->get_disabled(index) | bit);
+			return true;
+		}
+		return false;
+	}
+
+	template<typename _Component, typename>
+	inline bool world::enable_component(entity entity)
+	{
+		details::entity_target entity_reference;
+		if (get_entity(entity, entity_reference))
+		{
+			constexpr size_t bit = config::registry::template bit_mask_of<_Component>;
+			if (!(entity_reference._archetype->component_mask() & bit))
+				return false;
+
+			size_t index = entity_reference._index % config::bucket_size;
+			size_t bucketIndex = entity_reference._index / config::bucket_size;
+			auto& bucket = entity_reference._archetype->get_buckets()[bucketIndex];
+			bucket->set_disabled(index, bucket->get_disabled(index) & ~bit);
+			return true;
+		}
+		return false;
+	}
+
+	template<typename _Component, typename>
+	inline bool world::is_component_enabled(entity entity)
+	{
+		details::entity_target entity_reference;
+		if (get_entity(entity, entity_reference))
+		{
+			constexpr size_t bit = config::registry::template bit_mask_of<_Component>;
+			if (!(entity_reference._archetype->component_mask() & bit))
+				return false;
+
+			size_t index = entity_reference._index % config::bucket_size;
+			size_t bucketIndex = entity_reference._index / config::bucket_size;
+			auto& bucket = entity_reference._archetype->get_buckets()[bucketIndex];
+			return !(bucket->get_disabled(index) & bit);
+		}
+		return false;
 	}
 	
 	inline bool world::get_entity(entity entity, details::entity_target& target)
@@ -264,19 +383,26 @@ namespace ecs
 		return (bucket.get_entity(i));
 	}
 
-	template<typename _Func, typename... _Args>
+	template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>
 	inline __forceinline constexpr void world::apply_to_bucket_entities(const details::query_func<_Func, _Args...>& func, size_t count, const details::archetype_storage<>::bucket& bucket, const std::array<uintptr_t, sizeof...(_Args)>& position)
 	{
 		typedef registry<_Args...> indexer;
 
 		for (size_t i = 0; i < count; ++i)
 		{
+			if constexpr (_EnabledMask != 0 || _DisabledMask != 0)
+			{
+				size_t disabled = bucket.get_disabled(i);
+				if ((disabled & _EnabledMask) || (~disabled & _DisabledMask))
+					continue;
+			}
+
 #pragma warning( suppress : 28020 ) // MSVC code analyzer shows false positives on std::array[p < n]
 			func(forward_argument<_Args>(i, bucket, position[indexer::template index_of<_Args>])...);
 		}
 	}
 
-	template<typename _Func, typename... _Args>
+	template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>
 	inline __forceinline constexpr void world::apply_to_archetype_entities(const details::query_func<_Func, _Args...>& func, details::archetype_storage<>& archetype)
 	{
 		const std::array<uintptr_t, sizeof...(_Args)> position{(archetype.component_offset<config::registry::template index_of<_Args>>())...};
@@ -286,13 +412,13 @@ namespace ecs
 		const auto* endbucket = bucket + (archetype.size() / config::bucket_size);
 
 		for (; bucket < endbucket; ++bucket)
-			apply_to_bucket_entities(func, config::bucket_size, **bucket, position);
+			apply_to_bucket_entities<_EnabledMask, _DisabledMask>(func, config::bucket_size, **bucket, position);
 
 		// apply to the remaining in our last bucket, if it doesn't exist then `lastbucketSize` will be 0 and we won't run anything
-		apply_to_bucket_entities(func, lastbucketSize, **bucket, position);
+		apply_to_bucket_entities<_EnabledMask, _DisabledMask>(func, lastbucketSize, **bucket, position);
 	}
-	
-	template<typename _Func, typename... _Args>
+
+	template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>
 	inline constexpr void world::apply_to_archetype_entities_mutable(const details::query_func<_Func, _Args...>& func, details::archetype_storage<>& archetype)
 	{
 		typedef registry<_Args...> indexer;
@@ -306,6 +432,23 @@ namespace ecs
 
 		for (size_t count = 0, i = 0; ; )
 		{
+			if constexpr (_EnabledMask != 0 || _DisabledMask != 0)
+			{
+				size_t disabled = (*bucket)->get_disabled(i);
+				if ((disabled & _EnabledMask) || (~disabled & _DisabledMask))
+				{
+					if (++count >= archetype.size())
+						return;
+
+					if (++i >= config::bucket_size)
+					{
+						i = 0;
+						++bucket;
+					}
+					continue;
+				}
+			}
+
 			const entity& ent = (*bucket)->get_entity(i);
 			auto prevId = ent.get_id();
 
@@ -331,26 +474,32 @@ namespace ecs
 	template<typename _Func, typename... _Args, typename... _Extra>
 	inline void world::apply_to_qualifying_entities(const details::query_func<_Func, _Args...>& func, ecs::pack<_Extra...>)
 	{
+		constexpr size_t enabledMask = config::registry::template enabled_check_mask<_Args..., _Extra...>;
+		constexpr size_t disabledMask = config::registry::template disabled_check_mask<_Args..., _Extra...>;
+
 		// cache it, preventing .end() rereads on each iteration
 		auto archetype = _archetypes.begin(), endArchetype = _archetypes.end();
 		for (; archetype != endArchetype; ++archetype)
 		{
 			if (config::registry::template qualifies<_Args...>(archetype->component_mask(), ecs::pack<_Extra...>()))
-				apply_to_archetype_entities(func, *archetype);
+				apply_to_archetype_entities<enabledMask, disabledMask>(func, *archetype);
 		}
 	}
 
 	template<typename _Func, typename... _Args, typename... _Extra>
 	inline void world::apply_to_qualifying_entities_mutable(const details::query_func<_Func, _Args...>& func, ecs::pack<_Extra...>)
 	{
+		constexpr size_t enabledMask = config::registry::template enabled_check_mask<_Args..., _Extra...>;
+		constexpr size_t disabledMask = config::registry::template disabled_check_mask<_Args..., _Extra...>;
+
 		// TODO: ignore any moved entities to archetypes later in the chain
-		
+
 		// cache it, preventing .end() rereads on each iteration
 		auto archetype = _archetypes.begin(), endArchetype = _archetypes.end();
 		for (; archetype != endArchetype; ++archetype)
 		{
 			if (config::registry::template qualifies<_Args...>(archetype->component_mask(), ecs::pack<_Extra...>()))
-				apply_to_archetype_entities_mutable(func, *archetype);
+				apply_to_archetype_entities_mutable<enabledMask, disabledMask>(func, *archetype);
 		}
 	}
 

@@ -35,7 +35,22 @@ namespace ecs
 		// Bit mask specialization
 		template<typename _T> constexpr static size_t bit_mask_of<_T> = 1ull << index_of<_T>;
 		template<typename _T> constexpr static size_t bit_mask_of<::ecs::exclude<_T>> = 0;
+		template<typename _T> constexpr static size_t bit_mask_of<::ecs::enabled<_T>> = 1ull << index_of<_T>;
+		template<typename _T> constexpr static size_t bit_mask_of<::ecs::disabled<_T>> = 1ull << index_of<_T>;
 		template<> constexpr static size_t bit_mask_of<::ecs::entity> = 0;
+
+		// Per-entity enabled/disabled filter masks
+		template<typename _T> constexpr static size_t enabled_bit = 0;
+		template<typename _T> constexpr static size_t enabled_bit<::ecs::enabled<_T>> = 1ull << index_of<_T>;
+
+		template<typename _T> constexpr static size_t disabled_bit = 0;
+		template<typename _T> constexpr static size_t disabled_bit<::ecs::disabled<_T>> = 1ull << index_of<_T>;
+
+		template<typename... _Ts>
+		constexpr static size_t enabled_check_mask = (0 | ... | enabled_bit<_Ts>);
+
+		template<typename... _Ts>
+		constexpr static size_t disabled_check_mask = (0 | ... | disabled_bit<_Ts>);
 
 		// Checks if components are within the archetype,
 		// includes will override excludes, e.g.: C overrides exclude<C>.

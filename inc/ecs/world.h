@@ -103,11 +103,23 @@ namespace ecs
 		template<typename _Component, typename... _Args, typename = std::enable_if_t<ecs::config::registry::template contains<_Component> && std::is_constructible_v<_Component, _Args...>>>
 		bool add_entity_component(entity entity, _Args&&... args);
 
-		template<typename _T>
-		_T* get_entity_component(entity entity);
+		template<typename _Component, typename = std::enable_if_t<ecs::config::registry::template contains<_Component>>>
+		bool remove_entity_component(entity entity);
 
 		template<typename _T>
-		static _T* get_entity_component_any_world(entity entity);
+		decay_wrapper_t<_T>* get_entity_component(entity entity);
+
+		template<typename _T>
+		static decay_wrapper_t<_T>* get_entity_component_any_world(entity entity);
+
+		template<typename _Component, typename = std::enable_if_t<ecs::config::registry::template contains<_Component>>>
+		bool disable_component(entity entity);
+
+		template<typename _Component, typename = std::enable_if_t<ecs::config::registry::template contains<_Component>>>
+		bool enable_component(entity entity);
+
+		template<typename _Component, typename = std::enable_if_t<ecs::config::registry::template contains<_Component>>>
+		bool is_component_enabled(entity entity);
 
 	private:
 		bool get_entity(entity entity, details::entity_target& target);
@@ -115,13 +127,13 @@ namespace ecs
 		template<typename _Arg>
 		static constexpr decltype(auto) forward_argument(size_t i, const details::archetype_storage<>::bucket& bucket, uintptr_t offset);
 
-		template<typename _Func, typename... _Args>
+		template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>
 		static constexpr void apply_to_bucket_entities(const details::query_func<_Func, _Args...>& func, size_t count, const details::archetype_storage<>::bucket& bucket, const std::array<uintptr_t, sizeof...(_Args)>& position);
 
-		template<typename _Func, typename... _Args>
+		template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>
 		static constexpr void apply_to_archetype_entities(const details::query_func<_Func, _Args...>& func, details::archetype_storage<>& archetype);
 
-		template<typename _Func, typename... _Args>
+		template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>
 		static constexpr void apply_to_archetype_entities_mutable(const details::query_func<_Func, _Args...>& func, details::archetype_storage<>& archetype);
 
 		template<typename _Func, typename... _Args, typename... _Extra>

@@ -29,6 +29,20 @@ namespace ecs::details
 	}
 
 	template<typename... _Components>
+	constexpr size_t archetype_storage<_Components...>::bucket::get_disabled(size_t index) const
+	{
+		assert(index < config::bucket_size);
+		return _disabled[index];
+	}
+
+	template<typename... _Components>
+	constexpr void archetype_storage<_Components...>::bucket::set_disabled(size_t index, size_t mask)
+	{
+		assert(index < config::bucket_size);
+		_disabled[index] = mask;
+	}
+
+	template<typename... _Components>
 	constexpr size_t archetype_storage<_Components...>::bucket::size()
 	{
 		return max_size;
@@ -157,7 +171,9 @@ namespace ecs::details
 			auto& from = _buckets[fromBucketIndex];
 
 			entity replaced = to->_to_entity[toIndex] = from->_to_entity[fromIndex];
+			to->_disabled[toIndex] = from->_disabled[fromIndex];
 			from->_to_entity[fromIndex].invalidate();
+			from->_disabled[fromIndex] = 0;
 
 			size_t reverse = 0;
 			if constexpr (sizeof...(_Components) > 0)
@@ -275,12 +291,13 @@ namespace ecs::details
 		auto& to = _buckets[index / config::bucket_size];
 
 		newBucket->_to_entity[newElementIndex] = to->_to_entity[toIndex];
+		newBucket->_disabled[newElementIndex] = to->_disabled[toIndex];
 
 		return { uint32_t(newIndex), newBucket.get(), remove_internal<_Cs...>(index,
 			[&](auto& to, auto&& from, auto mask)
 			{
 				typedef std::remove_reference_t<decltype(to)> _Cs;
-				
+
 				if (config::registry::template bit_mask_of<_Cs> & mask)
 				{
 					const size_t newOffset = new_storage.component_offset<config::registry::template index_of<_Cs>>();
@@ -344,6 +361,7 @@ namespace ecs::details
 			: _buckets.emplace_back((bucket*)new uint8_t[this->_bucket_size]);
 
 		_bucket->_to_entity[index] = entity;
+		_bucket->_disabled[index] = 0;
 
 		([&]()
 			{
@@ -417,6 +435,7 @@ namespace ecs::details
 			: _buckets.emplace_back(std::make_unique<bucket>());
 
 		_bucket->_to_entity[index] = entity;
+		_bucket->_disabled[index] = 0;
 
 		if constexpr (sizeof...(_Cs) > 0)
 			((_bucket->get<_Cs>(index) = std::move(move)), ...);

@@ -65,6 +65,7 @@ namespace ecs
 
 			private:
 				entity _to_entity[config::bucket_size];
+				size_t _disabled[config::bucket_size];
 				alignas(8) ComponentData _component_data;
 
 			public:
@@ -78,6 +79,9 @@ namespace ecs
 				constexpr const ComponentData& components() const;
 
 				constexpr const entity& get_entity(size_t index) const;
+
+				constexpr size_t get_disabled(size_t index) const;
+				constexpr void set_disabled(size_t index, size_t mask);
 
 				template<typename _T>
 				constexpr component_row<_T>& get();
@@ -128,7 +132,7 @@ namespace ecs
 			template<typename _T>
 			static void destruct(_T& object);
 
-			template<typename _T>			
+			template<typename _T>
 			static void move_and_destruct(_T& to, _T&& from);
 
 			template<typename... _Cs, typename _MoveFunc, typename _RemoveFunc>
