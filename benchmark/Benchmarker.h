@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -52,6 +53,10 @@ public:
 template <size_t Count, typename Func>
 inline auto Benchmarker::benchmark(sub_run<Func> subTest) -> sub_test_result_t
 {
+	// a type that can be made from any other function (pointer, std::function) only knows at runtime which one it calls
+	auto other = []() noexcept -> decltype(subTest.func()) { std::terminate(); };
+	static_assert(!std::is_constructible_v<Func, decltype(other)>, "The function must be known at compile time, use a lambda.");
+
 	std::array<double, Count> deltas;
 
 	std::chrono::steady_clock::time_point start, end;
@@ -60,7 +65,7 @@ inline auto Benchmarker::benchmark(sub_run<Func> subTest) -> sub_test_result_t
 	{
 		start = std::chrono::high_resolution_clock::now();
 
-		constexpr auto& f = subTest.func;
+		auto& f = subTest.func;
 		f();
 
 		end = std::chrono::high_resolution_clock::now();

@@ -134,6 +134,27 @@ namespace ecs::details
 	}
 
 	template<typename... _Components>
+	archetype_storage<_Components...>::~archetype_storage()
+	{
+		destruct_all(config::registry::components());
+	}
+
+	template<typename... _Components>
+	template<typename... _Cs>
+	inline void archetype_storage<_Components...>::destruct_all(ecs::pack<_Cs...>)
+	{
+		([&]()
+			{
+				if (config::registry::template bit_mask_of<_Cs> & _component_mask)
+				{
+					const size_t offset = component_offset<config::registry::template index_of<_Cs>>();
+					for (size_t i = 0; i < _entity_count; ++i)
+						destruct(_buckets[i / config::bucket_size]->get_unsafe<_Cs>(offset, i % config::bucket_size));
+				}
+			}(), ...);
+	}
+
+	template<typename... _Components>
 	inline auto archetype_storage<_Components...>::get_buckets() const -> const std::vector<std::unique_ptr<bucket>>&
 	{
 		return _buckets;
@@ -161,14 +182,13 @@ namespace ecs::details
 		assert(index < _entity_count);
 
 		size_t entityCount = --_entity_count;
-		if (entityCount > 0)
+		size_t fromIndex = entityCount % config::bucket_size;
+		auto& from = _buckets[entityCount / config::bucket_size];
+
+		if (index < entityCount)
 		{
 			size_t toIndex = index % config::bucket_size;
 			auto& to = _buckets[index / config::bucket_size];
-
-			size_t fromIndex = entityCount % config::bucket_size;
-			size_t fromBucketIndex = entityCount / config::bucket_size;
-			auto& from = _buckets[fromBucketIndex];
 
 			entity replaced = to->_to_entity[toIndex] = from->_to_entity[fromIndex];
 			to->_disabled[toIndex] = from->_disabled[fromIndex];
@@ -184,7 +204,7 @@ namespace ecs::details
 				{
 					const size_t offset = component_offset<config::registry::template index_of<_Cs>>();
 					move_func(to->get_unsafe<_Cs>(offset, toIndex), std::move(from->get_unsafe<_Cs>(offset, fromIndex)), _component_mask);
-				}, reverse) = ... = 0);
+				}(), reverse) = ... = 0);
 			}
 
 			if (fromIndex == 0)
@@ -194,21 +214,21 @@ namespace ecs::details
 		}
 		else
 		{
-			assert(_buckets.size() == 1);
-
+			// the last entity, nothing takes its place
 			size_t reverse = 0;
 			if constexpr (sizeof...(_Components) > 0)
-				((remove_func(_buckets[0]->get<_Cs>(0), _component_mask), reverse) = ... = 0);
+				((remove_func(from->get<_Cs>(fromIndex), _component_mask), reverse) = ... = 0);
 			else
 			{
 				(([&]()
 				{
 					const size_t offset = component_offset<config::registry::template index_of<_Cs>>();
-					remove_func(_buckets[0]->get_unsafe<_Cs>(offset, 0), _component_mask);
-				}, reverse) = ... = 0);
+					remove_func(from->get_unsafe<_Cs>(offset, fromIndex), _component_mask);
+				}(), reverse) = ... = 0);
 			}
 
-			_buckets.clear();
+			if (fromIndex == 0)
+				_buckets.pop_back();
 
 			return entity::npos;
 		}
@@ -300,9 +320,13 @@ namespace ecs::details
 
 				if (config::registry::template bit_mask_of<_Cs> & mask)
 				{
-					const size_t newOffset = new_storage.component_offset<config::registry::template index_of<_Cs>>();
+					// not when it is the component being removed
+					if (config::registry::template bit_mask_of<_Cs> & new_storage._component_mask)
+					{
+						const size_t newOffset = new_storage.component_offset<config::registry::template index_of<_Cs>>();
+						new (&newBucket->get_unsafe<_Cs>(newOffset, newElementIndex)) _Cs(std::move(to));
+					}
 
-					newBucket->get_unsafe<_Cs>(newOffset, newElementIndex) = std::move(to);
 					move_and_destruct(to, std::move(from));
 				}
 			},
@@ -312,9 +336,13 @@ namespace ecs::details
 
 				if (config::registry::template bit_mask_of<_Cs> & mask)
 				{
-					const size_t newOffset = new_storage.component_offset<config::registry::template index_of<_Cs>>();
+					if (config::registry::template bit_mask_of<_Cs> & new_storage._component_mask)
+					{
+						const size_t newOffset = new_storage.component_offset<config::registry::template index_of<_Cs>>();
+						new (&newBucket->get_unsafe<_Cs>(newOffset, newElementIndex)) _Cs(std::move(remove));
+					}
 
-					move_and_destruct(newBucket->get_unsafe<_Cs>(newOffset, newElementIndex), std::move(remove));
+					destruct(remove);
 				}
 			}) };
 	}
@@ -438,9 +466,9 @@ namespace ecs::details
 		_bucket->_disabled[index] = 0;
 
 		if constexpr (sizeof...(_Cs) > 0)
-			((_bucket->get<_Cs>(index) = std::move(move)), ...);
+			(new (&_bucket->get<_Cs>(index)) _Cs(std::move(move)), ...);
 		else
-			((_bucket->get<_Cs>(index)._Cs()), ...);
+			(new (&_bucket->get<_Components>(index)) _Components(), ...);
 
 		return uint32_t(bucketIndex * config::bucket_size + index);
 	}

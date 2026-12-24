@@ -142,10 +142,14 @@ namespace ecs
 			void initialize_component_offset();
 
 			template<typename... _Cs>
+			void destruct_all(ecs::pack<_Cs...>);
+
+			template<typename... _Cs>
 			uint32_t emplace_internal(entity entity, _Cs&&... move);
 
 		public:
 			archetype_storage();
+			~archetype_storage();
 
 			template<typename... _Cs>
 			void initialize();

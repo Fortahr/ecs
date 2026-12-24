@@ -118,6 +118,20 @@ int main()
 	auto baseRaw2 = create_vector<std::array<Esteem::Two, ecs::config::bucket_size>>(30'000'000 / ecs::config::bucket_size);
 	auto baseBucket2 = create_vector<ecs::details::archetype_storage<Esteem::Two>::bucket>(30'000'000 / ecs::config::bucket_size);
 	auto baseBucket0 = create_vector<ecs::details::archetype_storage<Esteem::Zero>::bucket>(10'000'000 / ecs::config::bucket_size);
+
+	// buckets are raw memory until a storage puts entities in them
+	for (auto* bucket : baseBucket2)
+	{
+		for (Two& two : bucket->get<Two>()._elements)
+			new (&two) Two();
+	}
+
+	for (auto* bucket : baseBucket0)
+	{
+		for (Zero& zero : bucket->get<Zero>()._elements)
+			new (&zero) Zero();
+	}
+
 	std::cout << "Done\n";
 
 	std::cout << "Filling our world with entities and their components... ";

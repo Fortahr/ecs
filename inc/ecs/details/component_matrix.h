@@ -7,7 +7,15 @@ namespace ecs::details
 	template<typename _T>
 	struct component_row
 	{
-		_T _elements[config::bucket_size];
+		// disable RAII: a slot holds a live object only while an entity has it.
+		// only the storage knows which slots are in use.
+		union
+		{
+			_T _elements[config::bucket_size];
+		};
+
+		component_row() { }
+		~component_row() { }
 
 		_T& operator[](size_t index)
 		{
