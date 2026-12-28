@@ -123,7 +123,12 @@ namespace ecs::details
 		};
 
 		bucket_vector();
+		bucket_vector(bucket_vector&& move);
 		~bucket_vector();
+
+		bucket_vector& operator=(bucket_vector&& move);
+
+		void swap(bucket_vector& other);
 
 		bool empty();
 		size_t size();
@@ -153,9 +158,30 @@ namespace ecs::details
 	}
 
 	template <typename _T, size_t _BucketCapacity, typename _Alloc>
+	inline bucket_vector<_T, _BucketCapacity, _Alloc>::bucket_vector(bucket_vector&& move)
+	{
+		swap(move);
+	}
+
+	template <typename _T, size_t _BucketCapacity, typename _Alloc>
 	inline bucket_vector<_T, _BucketCapacity, _Alloc>::~bucket_vector()
 	{
 		clear();
+	}
+
+	template <typename _T, size_t _BucketCapacity, typename _Alloc>
+	inline auto bucket_vector<_T, _BucketCapacity, _Alloc>::operator=(bucket_vector&& move) -> bucket_vector&
+	{
+		swap(move);
+		return *this;
+	}
+
+	template <typename _T, size_t _BucketCapacity, typename _Alloc>
+	inline void bucket_vector<_T, _BucketCapacity, _Alloc>::swap(bucket_vector& other)
+	{
+		std::swap(_size, other._size);
+		std::swap(_first, other._first);
+		std::swap(_last, other._last);
 	}
 
 	template <typename _T, size_t _BucketCapacity, typename _Alloc>
@@ -192,7 +218,7 @@ namespace ecs::details
 	{
 		bucket_t* bucket = _first;
 
-		for (; index > _BucketCapacity; index -= _BucketCapacity)
+		for (; index >= _BucketCapacity; index -= _BucketCapacity)
 			bucket = bucket->_next;
 
 		return bucket->_data[index];
@@ -226,12 +252,14 @@ namespace ecs::details
 
 		if (bucket == nullptr)
 			bucket = _first = _last = new bucket_t();
-		else if (elementIndex == 0)
-			bucket = _last = _last->_next = new bucket_t();
 				
 		_T& element = bucket->_data[elementIndex];
 		std::allocator_traits<_Alloc>::construct(_alloc, &element, std::forward<_Args>(arguments)...);
 		//new (&element) _T(std::forward<_Args>(arguments)...);
+
+		// the end is in the next bucket when this one is full
+		if (_size % _BucketCapacity == 0)
+			_last = _last->_next = new bucket_t();
 
 		return element;
 	}
@@ -244,11 +272,12 @@ namespace ecs::details
 
 		if (bucket == nullptr)
 			bucket = _first = _last = new bucket_t();
-		else if (elementIndex == 0)
-			bucket = _last = _last->_next = new bucket_t();
 
 		_T& element = bucket->_data[elementIndex];
 		element = copy;
+
+		if (_size % _BucketCapacity == 0)
+			_last = _last->_next = new bucket_t();
 
 		return element;
 	}
@@ -259,23 +288,19 @@ namespace ecs::details
 		bucket_t* bucket = _first, * endBucket = _last;
 		size_t size = _size;
 
-		for (; size >= _BucketCapacity; size -= _BucketCapacity, bucket = bucket->_next)
+		for (bucket_t* next; size >= _BucketCapacity; size -= _BucketCapacity, bucket = next)
 		{
 			for (size_t i = 0; i < _BucketCapacity; ++i)
 				destruct(bucket->_data[i]);
 
+			next = bucket->_next;
 			delete bucket;
 		}
 		
-		if (size > 0)
-		{
-			destruct(bucket->_data[0]);
+		for (size_t i = 0; i < size; ++i)
+			destruct(bucket->_data[i]);
 
-			for (size_t i = 1; i < size; ++i)
-				destruct(bucket->_data[i]);
-
-			delete bucket;
-		}
+		delete bucket;
 
 		_size = 0;
 		_first = _last = nullptr;
@@ -302,6 +327,6 @@ namespace ecs::details
 	template <typename _T, size_t _BucketCapacity, typename _Alloc>
 	inline auto bucket_vector<_T, _BucketCapacity, _Alloc>::end() const -> const_iterator
 	{
-		return const_iterator(_last, (_size % _BucketCapacity) + 1);
+		return const_iterator(_last, _size % _BucketCapacity);
 	}
 }

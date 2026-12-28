@@ -11,7 +11,7 @@ Heavily templated ECS system, focused on bringing the least amount of overhead, 
 * Bitmask component lookups, currently up to 64 components,
 * Query components by function/lambda parameters,
 * Exclude components in queries,
-* Up to 256 worlds supported, keeping the `entity` type at 8 bytes of size,
+* Up to 255 worlds supported, keeping the `entity` type at 8 bytes of size,
 
 
 # Query examples

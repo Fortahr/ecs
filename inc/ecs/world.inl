@@ -28,7 +28,7 @@ namespace ecs
 		if (_world_index_queue.empty())
 		{
 			_world_index = world_index_type(_worlds.size());
-			assert(_world_index < (1 << config::world_bits));
+			assert(_world_index < npos);
 			_worlds.emplace_back(this);
 		}
 		else
@@ -41,14 +41,32 @@ namespace ecs
 
 	template <typename>
 	inline world::world(world&& move)
-		: _archetypes(std::move(move._archetypes))
-		, _entity_max(std::move(move._entity_max))
-		, _world_index(std::move(move._world_index))
-		, _entity_mapping(std::move(move._entity_mapping))
-		, _entity_mapping_queue(std::move(move._entity_mapping_queue))
+		: _world_index(npos)
 	{
-		if constexpr (ecs::config::world_inheritable)
+		swap(move);
+	}
+
+	template <typename>
+	inline world& world::operator=(world&& move)
+	{
+		swap(move);
+		return *this;
+	}
+
+	template <typename>
+	inline void world::swap(world& other)
+	{
+		_archetypes.swap(other._archetypes);
+		std::swap(_entity_max, other._entity_max);
+		std::swap(_world_index, other._world_index);
+		std::swap(_entity_mapping, other._entity_mapping);
+		std::swap(_entity_mapping_queue, other._entity_mapping_queue);
+
+		if (_world_index != npos)
 			_worlds[_world_index] = this;
+
+		if (other._world_index != npos)
+			_worlds[other._world_index] = &other;
 	}
 
 	template<bool _Inheritable>
@@ -63,7 +81,7 @@ namespace ecs
 		if (_world_index_queue.empty())
 		{
 			auto index = world_index_type(worlds.size());
-			assert(index < (1 << config::world_bits));
+			assert(index < npos);
 
 			return worlds.emplace_back(index);
 		}
@@ -87,7 +105,8 @@ namespace ecs
 
 	inline world::~world()
 	{
-		_world_index_queue.push(_world_index);
+		if (_world_index != npos)
+			_world_index_queue.push(_world_index);
 	}
 	
 	template<typename... _Components>
@@ -237,6 +256,10 @@ namespace ecs
 				auto& archetype = runtime_emplace_archetype(new_mask);
 				auto [newIndex, bucket, replaced] = entity_reference._archetype->runtime_move(entity_reference._index, archetype, config::registry::components());
 
+				// added again it is enabled, like any other
+				size_t element = newIndex % config::bucket_size;
+				bucket->set_disabled(element, bucket->get_disabled(element) & new_mask);
+
 				_entity_mapping[entity.get_id()].move(newIndex, archetype);
 
 				if (replaced != entity::npos)
@@ -364,7 +387,7 @@ namespace ecs
 		if (entity.get_id() < _entity_mapping.size())
 		{
 			target = _entity_mapping[entity.get_id()];
-			return entity._equality == target._version;
+			return entity == ecs::entity(entity.get_id(), target._version, _world_index);
 		}
 
 		return false;
@@ -414,8 +437,9 @@ namespace ecs
 		for (; bucket < endbucket; ++bucket)
 			apply_to_bucket_entities<_EnabledMask, _DisabledMask>(func, config::bucket_size, **bucket, position);
 
-		// apply to the remaining in our last bucket, if it doesn't exist then `lastbucketSize` will be 0 and we won't run anything
-		apply_to_bucket_entities<_EnabledMask, _DisabledMask>(func, lastbucketSize, **bucket, position);
+		// apply to the remaining in our last bucket
+		if (lastbucketSize > 0)
+			apply_to_bucket_entities<_EnabledMask, _DisabledMask>(func, lastbucketSize, **bucket, position);
 	}
 
 	template<size_t _EnabledMask, size_t _DisabledMask, typename _Func, typename... _Args>

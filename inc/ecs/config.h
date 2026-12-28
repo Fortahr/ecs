@@ -12,7 +12,7 @@ namespace ecs::config
 	// Entities use 32 bits to define the world they belong to and the reuse version, inclusive.
 	// define how much of these bits are reserved for the world; 
 	// 8:
-	//   - Supports up to 256 worlds.
+	//   - Supports up to 255 worlds.
 	//   - 16,777,216 reuses of the id before any false positives could theoretically happen.
 	constexpr size_t world_bits = 8;
 

@@ -33,6 +33,9 @@ namespace ecs
 			std::conditional_t<ecs::config::world_bits <= 32, uint32_t,
 			uint64_t>>>;
 
+		// the last index, no world has it
+		static constexpr world_index_type npos = world_index_type((1ull << ecs::config::world_bits) - 1);
+
 	private:
 		template <typename _T>
 		struct private_allocator : public std::allocator<_T>
@@ -83,6 +86,12 @@ namespace ecs
 		world(world&& move);
 
 		~world();
+
+		template <typename = std::enable_if_t<ecs::config::world_inheritable>>
+		world& operator=(world&& move);
+
+		template <typename = std::enable_if_t<ecs::config::world_inheritable>>
+		void swap(world& other);
 
 		static world_storage_type::create_t create_world();
 
